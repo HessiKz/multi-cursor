@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -9,6 +8,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::paths::move_to_trash;
+#[cfg(not(target_os = "windows"))]
+use crate::sys;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,21 +79,59 @@ pub fn dir_size_bytes(path: &Path) -> u64 {
     if !path.exists() {
         return 0;
     }
-    let output = Command::new("du")
-        .args(["-sk", &path.display().to_string()])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output();
-    let Ok(out) = output else {
-        return 0;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let kb: u64 = text
-        .split_whitespace()
-        .next()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    kb.saturating_mul(1024)
+
+    // `du` is a Unix tool; Windows uses a native walk instead.
+    #[cfg(target_os = "windows")]
+    {
+        return dir_size_bytes_native(path);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let output = sys::command("du")
+            .args(["-sk", &path.display().to_string()])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .output();
+        let Ok(out) = output else {
+            return 0;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let kb: u64 = text
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        kb.saturating_mul(1024)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn dir_size_bytes_native(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            // Do not follow junctions/symlinks (Cursor profiles can contain them).
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    total
 }
 
 fn is_excluded_dir_name(name: &str) -> bool {

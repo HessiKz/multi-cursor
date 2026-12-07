@@ -213,7 +213,8 @@ fn save_active_account_tokens(cfg: &AppConfig, env_id: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// Make `env_id` own the live Application Support/Cursor and ~/.cursor folders.
+/// Make `env_id` own the live Cursor data (`Application Support/Cursor` on macOS,
+/// `%APPDATA%\Cursor` on Windows) and ~/.cursor folders.
 fn switch_environment(cfg: &mut AppConfig, env_id: &str) -> Result<(), String> {
     if !cfg.environments.iter().any(|e| e.id == env_id) {
         return Err("Environment not found".to_string());
@@ -428,7 +429,7 @@ pub async fn copy_environment_from_current(
         ));
     }
 
-    emit_progress(&app, 0, "Copying Application Support…");
+    emit_progress(&app, 0, "Copying Cursor data…");
 
     let app_copy = app.clone();
     let copy_id = env_id.clone();
@@ -438,7 +439,7 @@ pub async fn copy_environment_from_current(
                 &app_copy,
                 &src_data,
                 &dst_data,
-                "Copying Application Support…",
+                "Copying Cursor data…",
                 0,
                 50,
             )?;
@@ -524,7 +525,7 @@ pub async fn delete_environment(app: AppHandle, id: String) -> Result<AppState, 
     let paths = vec![
         (
             inactive_data_dir(&id)?,
-            "Moving Application Support to Trash…".to_string(),
+            "Moving Cursor data to Trash…".to_string(),
         ),
         (
             inactive_dot_cursor_dir(&id)?,

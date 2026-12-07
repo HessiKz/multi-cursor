@@ -30,8 +30,8 @@ For local installation details, see the README. For signed release builds and DM
 Multi Cursor manages real Cursor data. Test account and environment changes with disposable Cursor accounts and environments where possible. In particular, check that:
 
 - Cursor is closed before changes that rename folders or update authentication data.
-- A normal Dock or Spotlight launch opens the environment selected in Multi Cursor.
-- Removing an inactive environment sends its stored data to Trash.
+- A normal Dock, Spotlight, Start-menu, or desktop-shortcut launch opens the environment selected in Multi Cursor.
+- Removing an inactive environment sends its stored data to Trash (Recycle Bin on Windows).
 
 ## App icon
 
@@ -44,5 +44,7 @@ npx tauri icon assets/logo.png
 # Keep the in-app header icon in sync (128px is enough for the 48px UI slot):
 sips -z 128 128 assets/logo.png --out public/assets/logo.png
 ```
+
+`sips` is macOS-only; on Windows, produce the 128px in-app PNG with any image editor instead.
 
 Quit and relaunch Multi Cursor after changing icons; macOS caches Dock icons. A release build installed with `npm run install-app` is the most reliable way to check the final Dock appearance.

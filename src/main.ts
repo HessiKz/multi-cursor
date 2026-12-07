@@ -794,7 +794,7 @@ window.addEventListener("DOMContentLoaded", () => {
     const result = await askTextWithCheckbox({
       title: "New environment",
       confirmLabel: "Create",
-      checkboxLabel: "Copy current environment (Application Support + ~/.cursor)",
+      checkboxLabel: "Copy current environment (Cursor data + ~/.cursor)",
       checkboxDefault: true,
     });
     if (!result) return;

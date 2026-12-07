@@ -4,6 +4,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::about::REPO_URL;
+use crate::sys;
 
 const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/claudio-silva/multi-cursor/releases/latest";
@@ -110,15 +111,31 @@ pub fn open_url(url: String) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
+        sys::command("open")
             .arg(url)
             .status()
             .map_err(|e| format!("Failed to open URL: {e}"))?;
         return Ok(());
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        Err("Opening URLs is only supported on macOS".to_string())
+        // `start` is a cmd builtin; the empty title keeps URLs with spaces/quotes
+        // from being interpreted as the window title.
+        let status = sys::command("cmd")
+            .args(["/C", "start", "", url])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("Failed to open URL: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Failed to open URL: {url}"))
+        };
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err("Opening URLs is not supported on this platform".to_string())
     }
 }

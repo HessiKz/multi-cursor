@@ -4,6 +4,7 @@ mod commands;
 mod copy_progress;
 mod cursor;
 mod paths;
+mod sys;
 mod updates;
 mod window_frame;
 

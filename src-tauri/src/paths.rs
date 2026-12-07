@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::sys;
+
 pub const AUTH_KEYS: &[&str] = &[
     "cursorAuth/accessToken",
     "cursorAuth/refreshToken",
@@ -61,7 +63,25 @@ pub struct AppConfig {
 }
 
 fn default_cursor_app_path() -> String {
-    "/Applications/Cursor.app".to_string()
+    #[cfg(target_os = "windows")]
+    {
+        // Cursor's per-user installer location is by far the most common on Windows.
+        // If it isn't there, fall back to a PATH lookup when launching.
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| home_dir().ok().map(|h| h.join("AppData").join("Local")))
+            .unwrap_or_default();
+        let exe = local.join("Programs").join("Cursor").join("Cursor.exe");
+        if exe.exists() {
+            return exe.to_string_lossy().into_owned();
+        }
+        return "Cursor.exe".to_string();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        "/Applications/Cursor.app".to_string()
+    }
 }
 
 impl Default for AppConfig {
@@ -76,9 +96,25 @@ impl Default for AppConfig {
 }
 
 pub fn home_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(v) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(v));
+        }
+        if let (Some(drive), Some(path)) = (
+            std::env::var_os("HOMEDRIVE").filter(|v| !v.is_empty()),
+            std::env::var_os("HOMEPATH").filter(|v| !v.is_empty()),
+        ) {
+            let mut home = PathBuf::from(drive);
+            home.push(path);
+            return Ok(home);
+        }
+    }
+
     std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| "HOME is not set".to_string())
+        .ok_or_else(|| "Could not determine home directory (set USERPROFILE or HOME)".to_string())
 }
 
 pub fn root_dir() -> Result<PathBuf, String> {
@@ -89,8 +125,23 @@ pub fn config_path() -> Result<PathBuf, String> {
     Ok(root_dir()?.join("config.json"))
 }
 
+/// Directory that holds Cursor's live user-data folder.
+///
+/// macOS: `~/Library/Application Support`; Windows: `%APPDATA%` (Roaming),
+/// which is where Cursor stores its `User` data on Windows.
 pub fn application_support_dir() -> Result<PathBuf, String> {
-    Ok(home_dir()?.join("Library").join("Application Support"))
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(v) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(v));
+        }
+        return Ok(home_dir()?.join("AppData").join("Roaming"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(home_dir()?.join("Library").join("Application Support"))
+    }
 }
 
 /// Active Cursor user-data dir (what Dock launches use).
@@ -289,13 +340,18 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         fs::remove_dir_all(dst).map_err(|e| format!("Clear destination {}: {e}", dst.display()))?;
     }
 
-    let status = std::process::Command::new("ditto")
-        .arg(src)
-        .arg(dst)
-        .status()
-        .map_err(|e| format!("ditto failed to start: {e}"))?;
-    if status.success() {
-        return Ok(());
+    #[cfg(target_os = "macos")]
+    {
+        // `ditto` preserves metadata better than a plain copy, but it is only
+        // available on macOS. Other platforms use the Rust fallback below.
+        let status = sys::command("ditto")
+            .arg(src)
+            .arg(dst)
+            .status()
+            .map_err(|e| format!("ditto failed to start: {e}"))?;
+        if status.success() {
+            return Ok(());
+        }
     }
 
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
@@ -416,29 +472,77 @@ pub fn move_to_trash(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
     }
-    let trash_cli = std::process::Command::new("trash").arg(path).output();
+    // An optional `trash` CLI works on any platform if the user has it installed.
+    let trash_cli = sys::command("trash").arg(path).output();
     if let Ok(out) = trash_cli {
         if out.status.success() {
             return Ok(());
         }
     }
-    let posix = path
-        .canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf())
-        .display()
-        .to_string();
-    let script = format!(
-        "tell application \"Finder\" to delete (POSIX file \"{}\" as alias)",
-        posix.replace('\\', "\\\\").replace('"', "\\\"")
-    );
-    let status = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("Failed to move to Trash: {}", path.display()))
+
+    #[cfg(target_os = "windows")]
+    {
+        // Windows PowerShell ships with the VisualBasic FileIO helpers, which
+        // move files and directories to the Recycle Bin instead of deleting them.
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map_err(|e| e.to_string())?
+                .join(path)
+        };
+        let escaped = absolute.to_string_lossy().replace('\'', "''");
+        let method = if absolute.is_dir() {
+            "DeleteDirectory"
+        } else {
+            "DeleteFile"
+        };
+        let script = format!(
+            "Add-Type -AssemblyName Microsoft.VisualBasic; \
+             [Microsoft.VisualBasic.FileIO.FileSystem]::{method}('{escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
+        );
+        let status = sys::command("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("Failed to start PowerShell: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Failed to move to Recycle Bin: {}", path.display()))
+        };
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let posix = path
+            .canonicalize()
+            .unwrap_or_else(|_| path.to_path_buf())
+            .display()
+            .to_string();
+        let script = format!(
+            "tell application \"Finder\" to delete (POSIX file \"{}\" as alias)",
+            posix.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let status = sys::command("osascript")
+            .arg("-e")
+            .arg(script)
+            .status()
+            .map_err(|e| e.to_string())?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("Failed to move to Trash: {}", path.display()))
+        };
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if path.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+        .map_err(|e| format!("Failed to remove {}: {e}", path.display()))
     }
 }

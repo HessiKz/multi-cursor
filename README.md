@@ -8,12 +8,12 @@
 
 Cursor currently supports one signed-in account per installation. If you move between work and personal accounts (or need fully independent Cursor setups) you would normally sign out and back in repeatedly, use launch scripts, or keep alternate data folders by hand.
 
-**Multi Cursor** is a small macOS companion app that switches [Cursor](https://cursor.com) to the account and environment you choose. After switching, you just open Cursor as usual.
+**Multi Cursor** is a small desktop companion app for macOS and Windows that switches [Cursor](https://cursor.com) to the account and environment you choose. After switching, you just open Cursor as usual.
 
 ### Features
 
 * Switch between multiple Cursor accounts
-* Launch Cursor normally from the Dock, Spotlight, Finder, or Terminal
+* Launch Cursor normally from the Dock, Spotlight, Start menu, desktop shortcut, or Terminal
 * No wrapper scripts or special launch commands
 * Switch accounts without duplicating environment data, or
 * Create fully isolated Cursor environments
@@ -27,7 +27,7 @@ Cursor currently supports one signed-in account per installation. If you move be
 
 ## The key idea
 
-Most alternatives require a special way to launch Cursor every time. Multi Cursor does not. **Once you've selected an account or environment, that becomes your current Cursor setup.** Opening `/Applications/Cursor.app` works just as it always did, with the right history, settings, extensions, and login already in place.
+Most alternatives require a special way to launch Cursor every time. Multi Cursor does not. **Once you've selected an account or environment, that becomes your current Cursor setup.** Opening Cursor the usual way works just as it always did — `/Applications/Cursor.app` on macOS, or the Start-menu/desktop shortcut on Windows — with the right history, settings, extensions, and login already in place.
 
 Multi Cursor is not a wrapper around Cursor. It is a companion app that prepares Cursor's normal data folders, then opens Cursor normally.
 
@@ -64,21 +64,35 @@ Building a local copy typically takes only a few minutes.
 
 ## Platform support
 
-Multi Cursor is compatible with macOS 11 or later.
+- **macOS 11 or later**
+- **Windows 10 or later**
 
-### What about Windows and Linux?
+The Windows build uses the same account/environment switching model. The main differences are where Cursor keeps its data (`%APPDATA%\Cursor` instead of `~/Library/Application Support/Cursor`), how Cursor is launched and closed (`Cursor.exe`, `tasklist`, `taskkill`), and that deleted environments go to the Recycle Bin instead of Trash.
 
-Windows and Linux are not supported yet.
+### What about Linux?
 
-Contributions are welcome; see [Contributing](CONTRIBUTING.md).
+Linux is not supported yet. Contributions are welcome; see [Contributing](CONTRIBUTING.md).
 
 ## Requirements
 
-- macOS 11 or later
+Shared:
+
 - [Node.js](https://nodejs.org/) 20 or later
 - [Rust](https://rustup.rs/) (`rustup` / `cargo`)
+- Cursor installed; its location is configurable with `cursorAppPath` in `~/.multi-cursor/config.json`
+
+macOS:
+
+- macOS 11 or later
 - Xcode Command Line Tools: `xcode-select --install`
-- Cursor installed at `/Applications/Cursor.app` (configurable with `cursorAppPath` in `~/.multi-cursor/config.json`)
+- Cursor installed at `/Applications/Cursor.app` by default
+
+Windows:
+
+- Windows 10 or later
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload (needed by Rust/Tauri for linking)
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on most current Windows systems)
+- Cursor installed per-user (`%LOCALAPPDATA%\Programs\Cursor\Cursor.exe`) or available on PATH by default
 
 ## Install
 
@@ -89,7 +103,7 @@ npm install
 npm run tauri dev
 ```
 
-### Build and install
+### Build and install (macOS)
 
 Build a release app:
 
@@ -132,6 +146,20 @@ xattr -dr com.apple.quarantine "$HOME/Applications/Multi Cursor.app"
 
 **Warning:** This does not make the app suitable for distribution to other Macs.
 
+### Build and install (Windows)
+
+From a PowerShell or Command Prompt in the project folder:
+
+```powershell
+npm install
+npm run tauri dev      # for development
+npm run tauri build    # for a release installer
+```
+
+The NSIS installer is written to `src-tauri\target\release\bundle\nsis\Multi Cursor_<version>_x64-setup.exe`. Run it once to install Multi Cursor; after that you can open it from the Start menu. `npm run install-app` is macOS-only (it uses `bash` and `~/Applications`).
+
+When switching, Multi Cursor uses `%APPDATA%\Cursor` and `%USERPROFILE%\.cursor`, so your normal Cursor desktop/Start-menu shortcut picks up the selected environment automatically.
+
 ## Using Multi Cursor
 
 ### First-time setup
@@ -170,7 +198,7 @@ When switching, Multi Cursor closes Cursor if necessary, activates the selected 
 
 ## How it works
 
-Multi Cursor does not require flags or a launcher script. It makes Cursor's normal data folders match the selection, then starts Cursor as any other Mac app would.
+Multi Cursor does not require flags or a launcher script. It makes Cursor's normal data folders match the selection, then starts Cursor as any other desktop app would.
 
 ### Accounts: lightweight switching
 
@@ -193,10 +221,12 @@ Within one environment, history, settings, and extensions stay the same; only th
 
 Cursor always reads these locations:
 
-- `~/Library/Application Support/Cursor`
-- `~/.cursor`
+|              | User data                                  | Extensions / CLI state |
+| ------------ | ------------------------------------------ | ---------------------- |
+| macOS        | `~/Library/Application Support/Cursor`     | `~/.cursor`            |
+| Windows      | `%APPDATA%\Cursor`                         | `%USERPROFILE%\.cursor` |
 
-Inactive environments live alongside them as `Cursor.multi-cursor.<id>` and `.cursor.multi-cursor.<id>`. On a switch, Multi Cursor renames the chosen folders into Cursor's normal paths. Cursor must be closed first, but the normal paths are why everyday Dock and Spotlight launches still work.
+Inactive environments live alongside them as `Cursor.multi-cursor.<id>` and `.cursor.multi-cursor.<id>`. On a switch, Multi Cursor renames the chosen folders into Cursor's normal paths. Cursor must be closed first, but the normal paths are why your usual Dock, Spotlight, Start-menu, or desktop-shortcut launches still work.
 
 ```mermaid
 flowchart TB
@@ -219,9 +249,15 @@ It provides the isolation people seek from `--user-data-dir`, while retaining th
 **Data layout** (click to expand)
 
 ```
+# macOS
 ~/Library/Application Support/
   Cursor                              # current environment
   Cursor.multi-cursor.<env-id>/       # inactive environments
+
+# Windows
+%APPDATA%\
+  Cursor\                             # current environment
+  Cursor.multi-cursor.<env-id>\       # inactive environments
 
 ~/.cursor                             # current environment extensions / CLI state
 ~/.cursor.multi-cursor.<env-id>/      # inactive environments
@@ -237,7 +273,7 @@ It provides the isolation people seek from `--user-data-dir`, while retaining th
 - Folder renames and authentication-database writes happen only after Cursor has quit.
 - Account snapshots contain only `cursorAuth/*` keys; Multi Cursor never copies the complete `state.vscdb` on every switch.
 - Environment copies skip caches and `state.vscdb.bak-*` files. Leftover live-profile backups are cleaned up on startup to reclaim disk space.
-- Deleting an inactive environment moves its pool folders to Trash. Multi Cursor never deletes the live `Cursor` or `~/.cursor` folders.
+- Deleting an inactive environment moves its pool folders to Trash (Recycle Bin on Windows). Multi Cursor never deletes the live `Cursor` or `~/.cursor` folders.
 
 ## FAQ
 
@@ -247,7 +283,7 @@ Profiles separate editor preferences and extensions, but Cursor still has one si
 
 ### Why not use `--user-data-dir`?
 
-It is a valid way to isolate data, but every launch must use the right command. Multi Cursor activates the selected environment in Cursor's default locations, so Dock and Spotlight launches keep working.
+It is a valid way to isolate data, but every launch must use the right command. Multi Cursor activates the selected environment in Cursor's default locations, so Dock, Spotlight, Start-menu, and desktop-shortcut launches keep working.
 
 ### Does it duplicate all my Cursor data when I switch accounts?
 
@@ -255,7 +291,7 @@ No. Account switching saves and restores only Cursor authentication keys. Creati
 
 ### Can I lose my Cursor settings or data?
 
-Switching is designed to use renames rather than destructive replacement, and deleted inactive environments go to Trash. As with any tool that manages application data, keep normal backups of important work.
+Switching is designed to use renames rather than destructive replacement, and deleted inactive environments go to Trash (Recycle Bin on Windows). As with any tool that manages application data, keep normal backups of important work.
 
 ### Why is this not a Cursor extension?
 
